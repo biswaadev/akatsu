@@ -4044,7 +4044,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                     if len(ts.get('ready_sent_uids', ())) >= max(0, TEAM_SIZE - 1):
                         break
                 await asyncio.sleep(0.02)
-            await asyncio.sleep(max(TEAM_FINAL_WAIT, 0.18))
+            await asyncio.sleep(max(TEAM_FINAL_WAIT, 0.08))
             search_logged = False
             incomplete_since = None
             last_start_sent_at = 0.0
@@ -4090,7 +4090,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         except Exception as e:
                             if DEBUG_TEAM_PACKETS:
                                 print_warning(f'[SQUAD] ready err: {e}')
-                        await asyncio.sleep(0.12)
+                        await asyncio.sleep(0.06)
                         if await _team_member_count(ts=ts) < TEAM_SIZE:
                             continue
                         sm = start_match_team(int(oid), current_key, current_iv, region=account_region)
@@ -4479,6 +4479,8 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                     _prev_u = float(ts.get('server_cap_until', 0.0) or 0.0)
                                     ts['server_cap_until'] = _now_c + 4.0
                                     ts['server_cap_hits'] = int(ts.get('server_cap_hits', 0)) + 1
+                                    ts['searching'] = False
+                                    ts['force_ready_epoch'] = int(ts.get('force_ready_epoch', 0)) + 1
                                     if _now_c - _last_raw_log_t >= 12.0 and _now_c >= _prev_u - 2.0:
                                         _last_raw_log_t = _now_c
                                         print_warning(f'[SQUAD] Server match cap (err=57) on {uid_str} -> cooling 4s until match slot frees')
