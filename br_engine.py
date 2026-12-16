@@ -4066,7 +4066,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                             ts['search_started_at'] = now_s
                         await asyncio.sleep(0.5)
                         continue
-                    if (not ts.get('searching') and now_t - last_start_sent_at >= 0.45) or now_t - last_start_sent_at >= 6.0:
+                    if (not ts.get('searching') and now_t - last_start_sent_at >= 0.45) or now_t - last_start_sent_at >= 15.0:
                         oid = current_account_data.get('account_id', own_id_num) if current_account_data else own_id_num
                         try:
                             rdy = ready_for_game(int(oid), current_key, current_iv, region=account_region)
@@ -4144,7 +4144,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         continue
                     now_m = time.time()
                     cur_force_rdy = int(ts.get('force_ready_epoch', 0))
-                    if (not ts.get('searching') and last_ready_sent_at == 0.0) or cur_force_rdy != seen_force_rdy or now_m - last_ready_sent_at >= 6.0:
+                    if (not ts.get('searching') and last_ready_sent_at == 0.0) or cur_force_rdy != seen_force_rdy or now_m - last_ready_sent_at >= 15.0:
                         if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
                             try:
                                 rdy = ready_for_game(int(my_id), current_key, current_iv, region=account_region)
@@ -4447,10 +4447,15 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         handled_inv = await _handle_team_invite(hex_data, pl, uid_str, current_account_data, current_key, current_iv, writer, ts=ts)
                         if not handled_inv and pl <= 40:
                             is_cap_57 = False
+                            is_already_queued_46 = False
                             try:
                                 _rf = _raw_fields_multi(data[5:])
-                                if _rf.get(2) == [5] and _rf.get(3) == [57]:
-                                    is_cap_57 = True
+                                if _rf.get(2) == [5]:
+                                    _ec = (_rf.get(3) or [None])[0]
+                                    if _ec == 57:
+                                        is_cap_57 = True
+                                    elif _ec == 46:
+                                        is_already_queued_46 = True
                             except Exception:
                                 pass
                             if is_cap_57:
@@ -4462,6 +4467,8 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                     if _now_c - _last_raw_log_t >= 12.0 and _now_c >= _prev_u - 2.0:
                                         _last_raw_log_t = _now_c
                                         print_warning(f'[SQUAD] Server match cap (err=57) on {uid_str} -> cooling 4s until match slot frees')
+                            elif is_already_queued_46:
+                                pass
                             elif ts.get('searching'):
                                 async with ts['lock']:
                                     ts['searching'] = False
