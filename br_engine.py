@@ -3767,6 +3767,7 @@ async def _handle_team_invite(hex_data, pl, uid_str, current_account_data, curre
                     if writer and (not writer.is_closing()):
                         writer.write(acc)
                         await writer.drain()
+                        await asyncio.sleep(0.04)
                         try:
                             own_id = current_account_data.get('account_id', uid_str) if isinstance(current_account_data, dict) else uid_str
                             rdy = ready_for_game(int(own_id), current_key, current_iv, region=_reg)
@@ -4029,7 +4030,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                     rel_txt = ' + refreshing login' if need_relogin else ''
                     await _trigger_squad_restart(ts, f'Incomplete squad ({final_cnt}/{TEAM_SIZE}) -> rebuilding{rot_txt}{rel_txt}', relogin=need_relogin)
                 return
-            await asyncio.sleep(TEAM_FINAL_WAIT)
+            await asyncio.sleep(max(TEAM_FINAL_WAIT, 0.18))
             search_logged = False
             incomplete_since = None
             last_start_sent_at = 0.0
@@ -4065,7 +4066,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                             ts['search_started_at'] = now_s
                         await asyncio.sleep(0.5)
                         continue
-                    if not ts.get('searching') or now_t - last_start_sent_at >= 12.0:
+                    if (not ts.get('searching') and now_t - last_start_sent_at >= 0.45) or now_t - last_start_sent_at >= 6.0:
                         oid = current_account_data.get('account_id', own_id_num) if current_account_data else own_id_num
                         try:
                             rdy = ready_for_game(int(oid), current_key, current_iv, region=account_region)
@@ -4075,7 +4076,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         except Exception as e:
                             if DEBUG_TEAM_PACKETS:
                                 print_warning(f'[SQUAD] ready err: {e}')
-                        await asyncio.sleep(0.15)
+                        await asyncio.sleep(0.12)
                         if await _team_member_count(ts=ts) < TEAM_SIZE:
                             continue
                         sm = start_match_team(int(oid), current_key, current_iv, region=account_region)
@@ -4103,7 +4104,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                 except Exception as e:
                     if DEBUG_TEAM_PACKETS:
                         print_warning(f'[SQUAD] start err: {e}')
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.15 if not ts.get('searching') else 0.35)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -4111,7 +4112,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
 
     async def _member_match_trigger(my_epoch: int):
         try:
-            await asyncio.sleep(TEAM_READY_DELAY + TEAM_MEMBER_START_DELAY)
+            await asyncio.sleep(0.08)
             while _team_active['flag'] and ts.get('epoch') == my_epoch:
                 async with ts['lock']:
                     is_ldr = ts['leader_uid'] == uid_str
@@ -4123,6 +4124,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                 return
             my_id = current_account_data.get('account_id', uid_str) if current_account_data else uid_str
             last_ready_sent_at = 0.0
+            seen_force_rdy = int(ts.get('force_ready_epoch', 0))
             while _team_active['flag'] and ts.get('epoch') == my_epoch:
                 try:
                     if bot_state.is_paused(uid_str):
@@ -4141,13 +4143,15 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         await asyncio.sleep(0.25)
                         continue
                     now_m = time.time()
-                    if not ts.get('searching') and last_ready_sent_at == 0.0 or now_m - last_ready_sent_at >= 12.0:
+                    cur_force_rdy = int(ts.get('force_ready_epoch', 0))
+                    if (not ts.get('searching') and last_ready_sent_at == 0.0) or cur_force_rdy != seen_force_rdy or now_m - last_ready_sent_at >= 6.0:
                         if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
                             try:
                                 rdy = ready_for_game(int(my_id), current_key, current_iv, region=account_region)
                                 _writer_ref['w'].write(rdy)
                                 await _writer_ref['w'].drain()
                                 last_ready_sent_at = now_m
+                                seen_force_rdy = cur_force_rdy
                                 if ts.get('searching') and ts.get('search_started_at'):
                                     _search_started_at['t'] = ts.get('search_started_at')
                                 try:
@@ -4159,7 +4163,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                     print_warning(f'[SQUAD] member ready err: {e}')
                 except Exception:
                     pass
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.2)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -4453,14 +4457,18 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                 _now_c = time.time()
                                 async with ts['lock']:
                                     _prev_u = float(ts.get('server_cap_until', 0.0) or 0.0)
-                                    ts['server_cap_until'] = _now_c + 12.0
+                                    ts['server_cap_until'] = _now_c + 4.0
                                     ts['server_cap_hits'] = int(ts.get('server_cap_hits', 0)) + 1
                                     if _now_c - _last_raw_log_t >= 12.0 and _now_c >= _prev_u - 2.0:
                                         _last_raw_log_t = _now_c
-                                        print_warning(f'[SQUAD] Server match cap (err=57) on {uid_str} -> cooling 12s until match slot frees')
-                            elif ts.get('searching') and (time.time() - _last_raw_log_t >= 4.0):
-                                _last_raw_log_t = time.time()
-                                print_warning(f'[TCP-SEARCH {uid_str}] 05-err len={pl} head={hex_data[:40]}')
+                                        print_warning(f'[SQUAD] Server match cap (err=57) on {uid_str} -> cooling 4s until match slot frees')
+                            elif ts.get('searching'):
+                                async with ts['lock']:
+                                    ts['searching'] = False
+                                    ts['force_ready_epoch'] = int(ts.get('force_ready_epoch', 0)) + 1
+                                if time.time() - _last_raw_log_t >= 4.0:
+                                    _last_raw_log_t = time.time()
+                                    print_warning(f'[TCP-SEARCH {uid_str}] 05-err len={pl} head={hex_data[:40]}')
                         continue
                     if hex_data.startswith('0300') and 10 < pl < 150:
                         if pl <= 40 and ts.get('searching') and (time.time() - _last_raw_log_t >= 4.0):
