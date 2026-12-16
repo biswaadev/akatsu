@@ -171,7 +171,7 @@ AUTO_JOIN_CLAN = False
 TEAM_PEER_WAIT_TIMEOUT = 10.0
 TEAM_CREATE_WAIT = 0.2
 TEAM_INVITE_CYCLE_WAIT = 0.2
-TEAM_INVITE_MAX_TIME = 10.0
+TEAM_INVITE_MAX_TIME = 4.0
 TEAM_HEARTBEAT_INTERVAL = 0.8
 TEAM_IDLE_ITERS_TEAM = 340
 TEAM_MEMBER_START_DELAY = 0.15
@@ -694,7 +694,7 @@ async def _get_total_match_count():
         return sum(_match_counters.values())
 
 def _new_team_state():
-    return {'peers': {}, 'known_uids': set(), 'fixed_leader': None, 'leader_uid': None, 'team_code': None, 'pk_code': None, 'searching': False, 'search_started_at': None, 'epoch': 0, 'relogin_before_epoch': -1, 'consecutive_search_timeouts': 0, 'consecutive_invite_fails': 0, 'server_cap_until': 0.0, 'server_cap_hits': 0, 'search_err_count': 0, 'search_err_last_t': 0.0, 'members': set(), 'confirmed_members': set(), 'ready_sent_uids': set(), 'last_accept': {}, 'ready_event': None, 'members_lock': asyncio.Lock(), 'lock': asyncio.Lock()}
+    return {'peers': {}, 'known_uids': set(), 'fixed_leader': None, 'leader_uid': None, 'team_code': None, 'pk_code': None, 'searching': False, 'search_started_at': None, 'epoch': 0, 'relogin_before_epoch': -1, 'consecutive_search_timeouts': 0, 'consecutive_invite_fails': 0, 'consecutive_err_rebuilds': 0, 'server_cap_until': 0.0, 'server_cap_hits': 0, 'search_err_count': 0, 'search_err_last_t': 0.0, 'members': set(), 'confirmed_members': set(), 'ready_sent_uids': set(), 'last_accept': {}, 'ready_event': None, 'members_lock': asyncio.Lock(), 'lock': asyncio.Lock()}
 
 async def _rotate_squad_leader(ts: dict, fallback_uid: str, invalidate_cache: bool=False, extra_account_data=None) -> Optional[str]:
     new_ldr = None
@@ -758,26 +758,26 @@ async def _team_member_join(uid, ts=None, confirmed: bool=False):
     ts = ts or _team_state
     uid = str(uid)
     async with ts['members_lock']:
-        before = len(ts['members'])
+        before_c = len(ts.setdefault('confirmed_members', set()))
         ts['members'].add(uid)
         if confirmed:
-            ts.setdefault('confirmed_members', set()).add(uid)
-        after = len(ts['members'])
-    if after != before:
-        print_success(f'[TEAM]  In team ({after}/{TEAM_SIZE}) | joined: {uid}')
-        if after >= TEAM_SIZE:
+            ts['confirmed_members'].add(uid)
+        after_c = len(ts['confirmed_members'])
+    if after_c != before_c:
+        print_success(f'[TEAM]  In team ({after_c}/{TEAM_SIZE}) | joined: {uid}')
+        if after_c >= TEAM_SIZE:
             ev = ts.get('ready_event')
             if ev is not None:
                 ev.set()
         try:
             for p_uid in list(ts['peers'].keys()):
                 role = 'LEADER' if ts['leader_uid'] == p_uid else 'MEMBER'
-                joined = p_uid in ts['members']
-                tag = f'IN_TEAM ({after}/{TEAM_SIZE}) [{role}]' if joined else f'JOINING ({after}/{TEAM_SIZE}) [{role}]'
+                joined = p_uid in ts['confirmed_members']
+                tag = f'IN_TEAM ({after_c}/{TEAM_SIZE}) [{role}]' if joined else f'JOINING ({after_c}/{TEAM_SIZE}) [{role}]'
                 bot_state.update_status(p_uid, tag, await _get_match_count(p_uid))
         except Exception:
             pass
-    return after
+    return after_c
 
 async def _team_member_leave(uid, ts=None):
     ts = ts or _team_state
@@ -788,7 +788,7 @@ async def _team_member_leave(uid, ts=None):
 async def _team_member_count(ts=None):
     ts = ts or _team_state
     async with ts['members_lock']:
-        return len(ts['members'])
+        return len(ts.get('confirmed_members', set()))
 
 async def _team_member_reset(keep_leader=True, ts=None):
     ts = ts or _team_state
@@ -4501,7 +4501,17 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                         ts['searching'] = False
                                         ts['force_ready_epoch'] = int(ts.get('force_ready_epoch', 0)) + 1
                                 if _do_fast_rebuild:
-                                    await _trigger_squad_restart(ts, f'Squad search error (err={_ec}) x{_err_cnt} -> fast rebuild')
+                                    async with ts['lock']:
+                                        _rebuilds = int(ts.get('consecutive_err_rebuilds', 0)) + 1
+                                        ts['consecutive_err_rebuilds'] = _rebuilds
+                                    _need_rel = (_rebuilds >= 2 or _ec == 2)
+                                    if _need_rel:
+                                        async with ts['lock']:
+                                            ts['consecutive_err_rebuilds'] = 0
+                                    _new_ldr = await _rotate_squad_leader(ts, uid_str, invalidate_cache=_need_rel, extra_account_data=current_account_data)
+                                    _rot_txt = f' | leader->{_new_ldr}' if _new_ldr else ''
+                                    _rel_txt = ' + refreshing login' if _need_rel else ''
+                                    await _trigger_squad_restart(ts, f'Squad search error (err={_ec}) x{_err_cnt} -> fast rebuild{_rot_txt}{_rel_txt}', relogin=_need_rel)
                                 elif time.time() - _last_raw_log_t >= 4.0:
                                     _last_raw_log_t = time.time()
                                     print_warning(f'[TCP-SEARCH {uid_str}] 05-err len={pl} head={hex_data[:40]}')
@@ -4517,6 +4527,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                             ts['searching'] = False
                             ts['search_started_at'] = None
                             ts['consecutive_search_timeouts'] = 0
+                            ts['consecutive_err_rebuilds'] = 0
                             ts['server_cap_until'] = 0.0
                             ts['server_cap_hits'] = 0
                             ts['search_err_count'] = 0
