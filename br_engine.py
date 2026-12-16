@@ -4080,7 +4080,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                             ts['search_started_at'] = now_s
                         await asyncio.sleep(0.5)
                         continue
-                    if (not ts.get('searching') and now_t - last_start_sent_at >= 0.45) or now_t - last_start_sent_at >= 15.0:
+                    if not ts.get('searching') and now_t - last_start_sent_at >= 0.45:
                         oid = current_account_data.get('account_id', own_id_num) if current_account_data else own_id_num
                         try:
                             rdy = ready_for_game(int(oid), current_key, current_iv, region=account_region)
@@ -4158,7 +4158,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         continue
                     now_m = time.time()
                     cur_force_rdy = int(ts.get('force_ready_epoch', 0))
-                    if (not ts.get('searching') and last_ready_sent_at == 0.0) or cur_force_rdy != seen_force_rdy or now_m - last_ready_sent_at >= 15.0:
+                    if (not ts.get('searching') and last_ready_sent_at == 0.0) or cur_force_rdy != seen_force_rdy:
                         if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
                             try:
                                 rdy = ready_for_game(int(my_id), current_key, current_iv, region=account_region)
